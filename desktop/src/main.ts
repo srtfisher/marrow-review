@@ -52,6 +52,8 @@ let settings = loadSettings();
 const windows = new Set<BrowserWindow>();
 // The last server page each window showed, read back when a restarted server has a new URL.
 const pages = new WeakMap<BrowserWindow, string>();
+// The page the last window closed on: on macOS the app outlives its windows, and reopening should land there.
+let lastClosed: string | undefined;
 let status: { state: 'starting' | 'error'; detail: string } = { state: 'starting', detail: '' };
 let child: UtilityProcess | null = null;
 let serverOrigin: string | null = null;
@@ -199,6 +201,8 @@ function createWindow(asTab = false): void {
   const focused = frontmost();
   // Offset from the window it was opened over, or it lands exactly on top and looks like nothing happened.
   const over = asTab ? undefined : focused?.getPosition();
+  const reopen = windows.size === 0 ? lastClosed : undefined;
+  lastClosed = undefined;
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -228,7 +232,10 @@ function createWindow(asTab = false): void {
     windows.delete(win);
     windows.add(win);
   });
-  win.on('closed', () => { windows.delete(win); });
+  win.on('closed', () => {
+    windows.delete(win);
+    if (windows.size === 0) lastClosed = pages.get(win);
+  });
 
   const remember = (_event: unknown, url: string) => { if (/^https?:/.test(url)) pages.set(win, url); };
   win.webContents.on('did-navigate', remember);
@@ -245,7 +252,7 @@ function createWindow(asTab = false): void {
     openExternal(url);
   });
 
-  if (serverUrl) void win.loadURL(serverUrl); else loadStatus(win);
+  if (serverUrl) void win.loadURL(withRoute(serverUrl, reopen)); else loadStatus(win);
 }
 
 function gitTopLevel(folder: string, path: string): Promise<string | null> {
@@ -390,6 +397,6 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (windows.size === 0) createWindow(); });
 });
 
-// Closing the last window is quitting: the server lives for the windows.
-app.on('window-all-closed', () => app.quit());
+// On macOS closing the last window leaves the app and its server running, so a review's passes finish; ⌘Q quits.
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', stopServer);
