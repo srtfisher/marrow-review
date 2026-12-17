@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-17
+
 ### Added
 
 - ⌘F finds across the whole pull request, including hunks the abridgement folded and
@@ -19,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Mac app stays open when you close its last window, the way most Mac apps do. The
   server keeps running, so a review's passes finish in the background, and clicking the
   Dock icon (or ⌘N) reopens the review you closed. ⌘Q quits.
+- Dependencies updated: the Claude Agent SDK to 0.3.351 and the Mac app to Electron 45,
+  along with the rest of the toolchain. `npm audit` is clean.
 
 ## [0.4.9] - 2026-10-07
 
