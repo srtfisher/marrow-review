@@ -101,3 +101,13 @@ the same. These are macOS's own window tabs (`tabbingIdentifier`), so each tab i
 of the windows above, with everything the windows revision says, and Merge All Windows,
 Move Tab to New Window, and dragging a tab out come from the system. ⌘N still opens a
 separate window, unless the system's "Prefer tabs when opening documents" says otherwise.
+
+## Revision 2026-12-17: closing the last window
+
+Closing the last window no longer quits, which replaces the windows revision's "Quitting"
+row. On macOS the app stays in the Dock with its server running, so a review's passes
+keep working and the draft stays where it was. Clicking the Dock icon, or ⌘N, opens a
+window on the review the last one closed on. Only that one page is remembered, and any
+other new window still opens on the picker. ⌘Q quits and stops the server, as before.
+Off macOS, closing the last window still quits, because there is no Dock to come back
+from.
