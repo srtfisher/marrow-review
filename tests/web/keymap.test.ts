@@ -21,3 +21,9 @@ test('arrow keys move like j and k', () => {
   expect(actionFor('ArrowDown')).toBe('down');
   expect(actionFor('ArrowUp')).toBe('up');
 });
+
+test('find is on the modifier, leaving bare f unbound', () => {
+  expect(actionFor('f')).toBeNull();
+  expect(keyLabel('find')).toBe('⌘F');
+  expect(ariaKey('find')).toBe('Meta+f Control+f');
+});

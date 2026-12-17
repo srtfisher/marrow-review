@@ -116,3 +116,28 @@ test('a suggestion that does not parse is flagged when the finish dialog opens',
   await page.getByRole('button', { name: /Submit anyway/ }).click();
   await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
 });
+
+test('find reaches a line in a collapsed file, opens it on Enter, and closes on Escape', async ({ page }) => {
+  await page.goto(fixture.url);
+  await page.getByText('Handle server errors').click();
+  await expect(page.getByText('Errors reach nothing').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse file' }).click();
+  await expect(page.locator('[data-row]')).toHaveCount(0);
+
+  await page.keyboard.press('ControlOrMeta+f');
+  const box = page.getByLabel('Find in this pull request');
+  await expect(box).toBeFocused();
+  await box.fill('server.on(');
+  await expect(page.getByRole('search')).toContainText(/1 of \d+ · 1 hidden/);
+  await expect(page.locator('[data-row]')).toHaveCount(0);
+
+  await box.press('Enter');
+  const current = page.locator('[data-find="current"]');
+  await expect(current).toHaveText('server.on(');
+  await expect(page.locator('[data-cursor]')).toContainText("server.on('error', fail);");
+  await expect(page.getByRole('search')).not.toContainText('hidden');
+
+  await box.press('Escape');
+  await expect(page.getByRole('search')).toHaveCount(0);
+  await expect(page.locator('[data-find]')).toHaveCount(0);
+});

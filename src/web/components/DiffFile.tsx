@@ -1,6 +1,7 @@
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from 'react';
 import { api } from '../api.js';
 import { useHighlight, type Token } from '../highlight.js';
+import { splitTokens, type MarkRange } from '../lib/find.js';
 import { ariaKey, keyLabel } from '../lib/keymap.js';
 import type { Block, FileView, LineRow } from '../lib/rows.js';
 import type { DiffLine, TriagedFinding } from '../lib/types.js';
@@ -13,6 +14,9 @@ export interface DiffContextValue {
   selected: ReadonlySet<string>;
   highlight: boolean;
   findingsByRow: Map<string, TriagedFinding[]>;
+  /** Find's matches by row key and by `${sectionKey}:${fileIndex}` for a file's path; null with find closed. */
+  findLines: Map<string, MarkRange[]> | null;
+  findPaths: Map<string, MarkRange[]> | null;
   /** Rendered under a row: cards, and the composer when it is anchored there. */
   renderBelow: (rowKey: string) => ReactNode;
   onRowMouseDown: (row: LineRow, extend: boolean) => void;
@@ -42,9 +46,30 @@ const TONE = {
   context: { code: '', num: '', sign: ' ' },
 } as const;
 
-function Code({ text, tokens }: { text: string; tokens: Token[] | null | undefined }) {
-  if (!tokens) return <>{text}</>;
-  return <>{tokens.map((t, i) => <span key={i} className="shiki-token" style={t.style}>{t.content}</span>)}</>;
+const MARK = { match: 'rounded-sm bg-find', current: 'rounded-sm bg-find-current outline outline-1 outline-find-ring' } as const;
+
+function Code({ text, tokens, ranges }: { text: string; tokens: Token[] | null | undefined; ranges?: MarkRange[] | undefined }) {
+  if (!ranges?.length) {
+    if (!tokens) return <>{text}</>;
+    return <>{tokens.map((t, i) => <span key={i} className="shiki-token" style={t.style}>{t.content}</span>)}</>;
+  }
+  // One wrapper per match, so a match across several syntax tokens draws as a single box.
+  const runs: Array<{ mark: 'match' | 'current' | null; segs: ReturnType<typeof splitTokens<Token>> }> = [];
+  for (const seg of splitTokens(text, tokens, ranges)) {
+    const last = runs.at(-1);
+    if (last && last.mark === seg.mark && seg.mark !== null) last.segs.push(seg);
+    else runs.push({ mark: seg.mark, segs: [seg] });
+  }
+  const draw = (seg: (typeof runs)[number]['segs'][number], i: number) => (
+    seg.token ? <span key={i} className="shiki-token" style={seg.token.style}>{seg.content}</span> : <Fragment key={i}>{seg.content}</Fragment>
+  );
+  return (
+    <>
+      {runs.map((run, i) => (run.mark
+        ? <span key={i} data-find={run.mark} className={MARK[run.mark]}>{run.segs.map(draw)}</span>
+        : <Fragment key={i}>{run.segs.map(draw)}</Fragment>))}
+    </>
+  );
 }
 
 const CONTEXT_STEP = 20;
@@ -159,7 +184,7 @@ const Row = memo(function Row({ row, tokens }: { row: LineRow; tokens: Token[] |
             <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z" /></svg>
           </button>
           <span className="mr-2 select-none text-fg-muted">{tone.sign}</span>
-          <Code text={row.line.text} tokens={tokens} />
+          <Code text={row.line.text} tokens={tokens} ranges={ctx.findLines?.get(row.key)} />
         </td>
       </tr>
       {below && (
@@ -217,7 +242,7 @@ export function DiffFile({ file }: { file: FileView }) {
           <Icon name={file.collapsed ? 'chevronRight' : 'chevronDown'} />
         </button>
         <span className="min-w-0 truncate font-mono text-xs font-semibold">
-          {f.oldPath && <span className="font-normal text-fg-muted">{f.oldPath} → </span>}{f.path}
+          {f.oldPath && <span className="font-normal text-fg-muted">{f.oldPath} → </span>}<Code text={f.path} tokens={null} ranges={ctx.findPaths?.get(collapseKey)} />
         </span>
         {f.status !== 'modified' && <Label>{f.status}</Label>}
         <span className="font-mono text-xs"><span className="text-success">+{f.additions}</span> <span className="text-danger">−{f.deletions}</span></span>

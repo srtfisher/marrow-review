@@ -570,6 +570,18 @@ The box sits in the dialog's sticky footer above the actions, names each comment
 **Submit anyway** on the same `⌘↵`. Closing the dialog to fix a comment clears it; reopening
 checks again, and so does submit.
 
+## Revision: find (2026-12-17)
+
+**⌘F opens marrow's own find bar, floating at the top right of the diff column like
+GitHub's code view.** It is non-modal: the input, a count in `fg-muted` (`No matches` in
+`danger`), ↑/↓ and close. It searches folds and collapsed files too, and says how many
+matches are hidden. Match marks get their own tokens, `find` (a yellow wash) and
+`find-current` (orange with a `find-ring` outline). Green and red mean additions, purple
+means the model, and selection already uses the attention yellow across a whole line, so a
+match needed a color none of those use. Cards that match are outlined rather than marked
+inside their Markdown. The toolbar gets a **Find ⌘F** button, read from the keymap like
+every other.
+
 ## Rejected defaults, recorded so they stay rejected
 
 - Hardcoded truecolor palette → ANSI semantic slots that inherit the user's theme. The one

@@ -35,6 +35,9 @@
   --gh-diff-hunk: #ddf4ff;
   --gh-diff-selected: #fff8c5;
   --gh-diff-selected-num: #fae17d;
+  --gh-find: rgb(255 223 93 / 0.7);
+  --gh-find-current: #ffb77c;
+  --gh-find-ring: #bc4c00;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -72,6 +75,9 @@
     --gh-diff-hunk: rgb(56 139 253 / 0.1);
     --gh-diff-selected: rgb(187 128 9 / 0.15);
     --gh-diff-selected-num: rgb(187 128 9 / 0.4);
+  --gh-find: rgb(210 153 34 / 0.45);
+  --gh-find-current: rgb(219 109 40 / 0.75);
+  --gh-find-ring: #f0883e;
   }
 }
 
@@ -109,6 +115,9 @@
   --gh-diff-hunk: rgb(56 139 253 / 0.1);
   --gh-diff-selected: rgb(187 128 9 / 0.15);
   --gh-diff-selected-num: rgb(187 128 9 / 0.4);
+  --gh-find: rgb(210 153 34 / 0.45);
+  --gh-find-current: rgb(219 109 40 / 0.75);
+  --gh-find-ring: #f0883e;
 }
 
 @theme {
@@ -150,6 +159,9 @@
   --color-diff-hunk: var(--gh-diff-hunk);
   --color-diff-selected: var(--gh-diff-selected);
   --color-diff-selected-num: var(--gh-diff-selected-num);
+  --color-find: var(--gh-find);
+  --color-find-current: var(--gh-find-current);
+  --color-find-ring: var(--gh-find-ring);
 }
 
 html,

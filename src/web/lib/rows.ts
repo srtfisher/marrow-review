@@ -48,19 +48,42 @@ function changed(meatFile: MeatFile, hunkIndex: number): number {
   return meatFile.hunks[hunkIndex]?.hunk.lines.filter((l) => l.kind !== 'context').length ?? 0;
 }
 
+/** Whether a hunk is drawn as lines rather than inside a fold. Search reads this too, to know what landing on a match must reveal. */
+export function hunkShown(meatFile: MeatFile, fileIndex: number, hunkIndex: number, view: ViewOptions): boolean {
+  const mh = meatFile.hunks[hunkIndex];
+  if (!mh) return false;
+  const wholeFileRevealed = view.fullDiff || view.revealAll || view.revealed.has(`${fileIndex}:*`);
+  return mh.keep || view.fullDiff || view.revealAll
+    || view.revealed.has(`${fileIndex}:${hunkIndex}`)
+    || (meatFile.dropped !== null && wholeFileRevealed);
+}
+
+export function hunkRows(sectionKey: string, fileIndex: number, meatFile: MeatFile, hunkIndex: number): LineRow[] {
+  return (meatFile.hunks[hunkIndex]?.hunk.lines ?? []).map((line, lineIndex) => {
+    const left = line.kind === 'del';
+    return {
+      key: lineKey(fileIndex, hunkIndex, lineIndex),
+      sectionKey,
+      fileIndex,
+      hunkIndex,
+      lineIndex,
+      path: meatFile.file.path,
+      line,
+      side: left ? 'LEFT' : 'RIGHT',
+      number: (left ? line.oldLine : line.newLine) ?? 0,
+    };
+  });
+}
+
 function buildBlocks(sectionKey: string, layout: LayoutFile, meatFile: MeatFile, view: ViewOptions): Block[] {
   const { fileIndex } = layout;
-  const wholeFileRevealed = view.fullDiff || view.revealAll || view.revealed.has(`${fileIndex}:*`);
   const blocks: Block[] = [];
   let fold: Extract<Block, { kind: 'fold' }> | null = null;
 
   for (const hunkIndex of layout.hunks) {
     const mh = meatFile.hunks[hunkIndex];
     if (!mh) continue;
-    const shown = mh.keep || view.fullDiff || view.revealAll
-      || view.revealed.has(`${fileIndex}:${hunkIndex}`)
-      || (meatFile.dropped !== null && wholeFileRevealed);
-    if (!shown) {
+    if (!hunkShown(meatFile, fileIndex, hunkIndex, view)) {
       // Consecutive dropped hunks fold into one strip, so a file of import churn
       // costs one row rather than one per hunk.
       if (!fold) { fold = { kind: 'fold', hunkIndexes: [], reasons: [], lines: 0 }; blocks.push(fold); }
@@ -77,20 +100,7 @@ function buildBlocks(sectionKey: string, layout: LayoutFile, meatFile: MeatFile,
       section: mh.hunk.section,
       reason: mh.reason,
       dropped: !mh.keep,
-      rows: mh.hunk.lines.map((line, lineIndex) => {
-        const left = line.kind === 'del';
-        return {
-          key: lineKey(fileIndex, hunkIndex, lineIndex),
-          sectionKey,
-          fileIndex,
-          hunkIndex,
-          lineIndex,
-          path: meatFile.file.path,
-          line,
-          side: left ? 'LEFT' : 'RIGHT',
-          number: (left ? line.oldLine : line.newLine) ?? 0,
-        };
-      }),
+      rows: hunkRows(sectionKey, fileIndex, meatFile, hunkIndex),
     });
   }
   return blocks;
