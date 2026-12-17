@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   matches are hidden, and Enter opens the fold or file a match is in. ⇧↵ and ⌘G / ⇧⌘G
   step, and Escape closes.
 
+### Changed
+
+- The Mac app stays open when you close its last window, the way most Mac apps do. The
+  server keeps running, so a review's passes finish in the background, and clicking the
+  Dock icon (or ⌘N) reopens the review you closed. ⌘Q quits.
+
 ## [0.4.9] - 2026-10-07
 
 ### Added

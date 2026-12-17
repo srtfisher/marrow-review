@@ -112,6 +112,31 @@ test('a new window opens on the pull requests while the first keeps its review',
     .toEqual(['marrow', 'o/r#42 · marrow']);
 });
 
+test('closing the last window keeps the app running, and the Dock reopens the review it closed on', async () => {
+  test.skip(process.platform !== 'darwin', 'only macOS keeps an app open without windows');
+  const { app, page } = await started();
+  await page.getByText('Handle server errors').click();
+  await page.waitForURL(/#\/o\/r\/\d+$/);
+  const route = new URL(page.url()).hash;
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
+
+  const opened = app.waitForEvent('window');
+  await app.evaluate(({ app }) => { app.emit('activate'); });
+  const reopened = await opened;
+  await reopened.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//);
+  expect(new URL(reopened.url()).hash).toBe(route);
+  await expect(reopened.getByText('Errors reach nothing').first()).toBeVisible();
+
+  // Only the last window is remembered: one opened alongside it starts on the picker as before.
+  const second = app.waitForEvent('window');
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('new-window')?.click());
+  const fresh = await second;
+  await fresh.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//);
+  expect(new URL(fresh.url()).hash).toBe('');
+});
+
 test('restarting the server returns every window to its own page', async () => {
   const { app, page } = await started();
   await page.getByText('Handle server errors').click();
