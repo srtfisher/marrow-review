@@ -2,7 +2,7 @@ export type Action =
   | 'down' | 'up' | 'nextFile' | 'prevFile' | 'nextGroup' | 'prevGroup' | 'nextFinding' | 'prevFinding'
   | 'comment' | 'range' | 'suggest' | 'accept' | 'edit' | 'drop'
   | 'reveal' | 'revealAll' | 'fullDiff' | 'sidebar' | 'threads' | 'lowConfidence' | 'viewed'
-  | 'ask' | 'openGithub' | 'help' | 'submit' | 'retry' | 'usage' | 'settings' | 'escape';
+  | 'ask' | 'openGithub' | 'help' | 'submit' | 'retry' | 'usage' | 'settings' | 'find' | 'escape';
 
 export interface Shortcut {
   key: string;
@@ -23,6 +23,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { key: '{', label: '{', action: 'prevGroup', description: 'Previous group', group: 'Move' },
   { key: 'n', label: 'n', action: 'nextFinding', description: 'Next finding or comment', group: 'Move' },
   { key: 'p', label: 'p', action: 'prevFinding', description: 'Previous finding or comment', group: 'Move' },
+  // Never a bare key: `Mod+f` cannot arrive from a keypress, so plain `f` stays unbound.
+  { key: 'Mod+f', label: '⌘F', action: 'find', description: 'Find in the pull request, folded hunks included', group: 'Move' },
   { key: 'c', label: 'c', action: 'comment', description: 'Comment on the line or selection', group: 'Comment' },
   { key: 'V', label: '⇧V', action: 'range', description: 'Start or clear a block selection', group: 'Comment' },
   { key: 's', label: 's', action: 'suggest', description: 'Suggest a change (or post a finding as one)', group: 'Comment' },
@@ -62,5 +64,6 @@ export function keyLabel(action: Action): string {
 export function ariaKey(action: Action): string {
   const s = BY_ACTION.get(action);
   if (!s) return '';
+  if (s.key.startsWith('Mod+')) return `Meta+${s.key.slice(4)} Control+${s.key.slice(4)}`;
   return s.label.startsWith('⇧') ? `Shift+${s.key}` : s.key;
 }

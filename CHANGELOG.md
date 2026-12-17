@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- ⌘F finds across the whole pull request, including hunks the abridgement folded and
+  files collapsed to their header, which the browser's own find cannot see. It also
+  matches file paths, findings, draft comments and threads. The count says how many
+  matches are hidden, and Enter opens the fold or file a match is in. ⇧↵ and ⌘G / ⇧⌘G
+  step, and Escape closes.
+
 ## [0.4.9] - 2026-10-07
 
 ### Added

@@ -4,16 +4,18 @@ import { useReviewNotice, useSession, type Theme } from '../hooks.js';
 import { placeByRow, rangeAnchor, suggestionText, type Anchor } from '../lib/anchor.js';
 import { isLow, isShown } from '../lib/findings.js';
 import { insertSuggestion } from '../lib/autocomplete.js';
+import { buildCorpus, findMatches, isHidden, marksFor, revealFor, startIndex, step, type FindCard, type FindMarks } from '../lib/find.js';
 import { actionFor, type Action } from '../lib/keymap.js';
 import { stepFile, stepMarked, stepSection } from '../lib/nav.js';
 import { buildPage, navRows, type LineRow, type ViewOptions } from '../lib/rows.js';
-import type { StagedComment, TriagedFinding, TriageAction, Verdict } from '../lib/types.js';
+import type { ReviewThread, StagedComment, TriagedFinding, TriageAction, Verdict } from '../lib/types.js';
 import { AskPanel } from './AskPanel.js';
 import { FindingCard, PendingComment, ThreadCard } from './Cards.js';
 import { Composer } from './Composer.js';
 import { ShortcutsDialog, SubmitDialog } from './Dialogs.js';
 import { GitHubNotice } from './GitHubNotice.js';
 import { DiffContext, DiffFile, type DiffContextValue } from './DiffFile.js';
+import { FindBar } from './FindBar.js';
 import { Header, StepList } from './Header.js';
 import { Icon } from './icons.js';
 import { Overview } from './Overview.js';
@@ -37,6 +39,10 @@ function newId(): string {
 
 function scrollToRow(key: string, block: ScrollLogicalPosition = 'nearest'): void {
   document.querySelector(`[data-row="${CSS.escape(key)}"]`)?.scrollIntoView({ block });
+}
+
+function threadId(t: ReviewThread): string {
+  return `thread:${t.path}:${t.side ?? 'RIGHT'}:${t.line}:${t.comments[0]?.createdAt ?? ''}`;
 }
 
 export interface SubmittedReview { number: number; title: string; url: string; demoted: number }
@@ -70,6 +76,15 @@ export function Review({
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitted, setSubmitted] = useState<{ url: string; demoted: number } | null>(null);
   const [editNonce, setEditNonce] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findNonce, setFindNonce] = useState(0);
+  const [query, setQuery] = useState('');
+  const [current, setCurrent] = useState(-1);
+  const [pendingFind, setPendingFind] = useState<{ rowKey: string; cardId: string | null } | null>(null);
+  const landOnQuery = useRef(false);
+  // Typing only scrolls to a match already on the page; Enter is what opens a fold, so a half-typed query never unfolds anything.
+  // A ref rather than state, so two Enters inside one frame step twice instead of landing on the same match.
+  const at = useRef({ current: -1, landed: false });
   const dragging = useRef(false);
 
   const context = snapshot ? `${snapshot.owner}/${snapshot.repo}` : '';
@@ -197,6 +212,91 @@ export function Review({
     });
   }, [sessionId, page]);
 
+  const shownThreads = useMemo(
+    () => (showThreads ? (snapshot?.threads ?? []).filter((t) => !t.isOutdated) : []),
+    [snapshot?.threads, showThreads],
+  );
+  const cards = useMemo((): FindCard[] => [
+    ...findings.map((f) => ({ id: f.id, path: f.path, side: f.side, line: f.line, text: [f.title, f.editedBody ?? f.body, f.failureScenario, f.suggestion].filter(Boolean).join('\n') })),
+    ...(snapshot?.draft.comments ?? []).map((c) => ({ id: c.id, path: c.path, side: c.side, line: c.line, text: c.body })),
+    ...shownThreads.map((t) => ({ id: threadId(t), path: t.path, side: t.side, line: t.line, text: t.comments.map((c) => `${c.author}\n${c.body}`).join('\n') })),
+  ], [findings, snapshot?.draft.comments, shownThreads]);
+  const corpus = useMemo(
+    () => (findOpen && snapshot?.meat ? buildCorpus(snapshot.meat, snapshot.sections, cards) : []),
+    [findOpen, snapshot?.meat, snapshot?.sections, cards],
+  );
+  const matches = useMemo(() => findMatches(corpus, query), [corpus, query]);
+  const hiddenMatches = useMemo(
+    () => (snapshot?.meat ? matches.filter((m) => isHidden(m.entry, snapshot.meat!, view)).length : 0),
+    [matches, snapshot?.meat, view],
+  );
+  const marks = useMemo(() => (findOpen && matches.length > 0 ? marksFor(matches, current) : null), [findOpen, matches, current]);
+
+  const goTo = useCallback((i: number, reveal: boolean) => {
+    const m = matches[i];
+    if (!m || !snapshot?.meat) return;
+    setCurrent(i);
+    at.current = { current: i, landed: true };
+    const { entry } = m;
+    if (entry.kind === 'path') {
+      document.querySelector(`[data-file="${CSS.escape(`${entry.sectionKey}:${entry.fileIndex}`)}"]`)?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (isHidden(entry, snapshot.meat, view)) {
+      if (!reveal) { at.current.landed = false; return; }
+      const meat = snapshot.meat;
+      setView((v) => revealFor(entry, meat, v));
+    }
+    setPendingFind({ rowKey: entry.rowKey, cardId: entry.kind === 'card' ? entry.cardId : null });
+  }, [matches, snapshot?.meat, view]);
+
+  // The row of a match that was folded exists only after the reveal re-renders the page.
+  useEffect(() => {
+    if (!pendingFind) return;
+    const i = rowIndex.get(pendingFind.rowKey);
+    if (i === undefined) return;
+    setPendingFind(null);
+    moveTo(i, 'center');
+    const { cardId } = pendingFind;
+    // After moveTo's own scroll, which is also a frame away.
+    if (cardId) requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-find-card="${CSS.escape(cardId)}"]`)?.scrollIntoView({ block: 'center' })));
+  }, [pendingFind, rowIndex, moveTo]);
+
+  const cursorRef = useRef<{ key: string | null; section: string | null }>({ key: null, section: null });
+  cursorRef.current = { key: cursorKey, section: cursorRow?.sectionKey ?? null };
+  const searched = useRef('');
+  useEffect(() => {
+    // Findings that stream in mid-search change the matches too; only a new query may move the page.
+    if (query === searched.current && !landOnQuery.current) {
+      const i = matches.length === 0 ? -1 : Math.min(Math.max(at.current.current, 0), matches.length - 1);
+      at.current.current = i;
+      setCurrent(i);
+      return;
+    }
+    searched.current = query;
+    const i = startIndex(matches, corpus, cursorRef.current.key, cursorRef.current.section);
+    setCurrent(i);
+    at.current = { current: i, landed: false };
+    if (i >= 0) goTo(i, landOnQuery.current);
+    landOnQuery.current = false;
+    // Keyed on the matches alone: goTo changes with the view on every landing, which must not restart the search.
+  }, [matches]);
+
+  const onFindQuery = useCallback((q: string, land?: boolean) => {
+    if (land) landOnQuery.current = true;
+    setQuery(q);
+  }, []);
+  const onFindStep = useCallback((dir: 1 | -1) => {
+    if (matches.length === 0) return;
+    const { current: i, landed: on } = at.current;
+    goTo(on ? step(matches.length, i, dir) : Math.max(0, i), true);
+  }, [matches.length, goTo]);
+  const openFind = useCallback(() => { setFindOpen(true); setFindNonce((n) => n + 1); }, []);
+  const closeFind = useCallback(() => {
+    setFindOpen(false); setQuery(''); searched.current = ''; setCurrent(-1); setPendingFind(null);
+    at.current = { current: -1, landed: false };
+  }, []);
+
   const run = useCallback((action: Action) => {
     if (!snapshot) return;
     const i = Math.max(0, cursorIndex);
@@ -246,18 +346,24 @@ export function Review({
       case 'settings': return setSettingsOpen((o) => !o);
       case 'submit': return setSubmitOpen(true);
       case 'retry': if (['failed', 'done', 'off'].includes(snapshot.findings.status)) void api.retry(sessionId); return;
+      case 'find': return openFind();
       case 'escape':
         if (composer) setComposer(null);
+        else if (findOpen) closeFind();
         else if (askOpen) setAskOpen(false);
         else if (usageOpen) setUsageOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else { setSelection(null); setRangeMode(false); }
         return;
     }
-  }, [snapshot, cursorIndex, rows, moveTo, marked, openComposer, rangeMode, cursorKey, focusedFinding, triage, cursorRow, toggleViewed, ask, sessionId, composer, askOpen, usageOpen, settingsOpen]);
+  }, [snapshot, cursorIndex, rows, moveTo, marked, openComposer, rangeMode, cursorKey, focusedFinding, triage, cursorRow, toggleViewed, ask, sessionId, composer, askOpen, usageOpen, settingsOpen, openFind, findOpen, closeFind]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+      // Ahead of the modifier bail-out below, and from inside a text box too: the browser's own find cannot see folded hunks.
+      if (mod && e.key.toLowerCase() === 'f' && !document.querySelector('dialog[open]')) { e.preventDefault(); run('find'); return; }
+      if (mod && e.key.toLowerCase() === 'g' && findOpen && !e.defaultPrevented) { e.preventDefault(); onFindStep(e.shiftKey ? -1 : 1); return; }
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       if (document.querySelector('dialog[open]')) return;
       const action = actionFor(e.key);
@@ -267,7 +373,7 @@ export function Review({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [run]);
+  }, [run, findOpen, onFindStep]);
 
   useEffect(() => {
     const up = () => { dragging.current = false; };
@@ -284,19 +390,22 @@ export function Review({
     if (threads.length + fs.length + cs.length === 0 && !here) return null;
     return (
       <div className="divide-y divide-border">
-        {threads.map((t, i) => <ThreadCard key={`t${i}`} thread={t} />)}
+        {threads.map((t, i) => <FoundCard key={`t${i}`} id={threadId(t)} marks={marks}><ThreadCard thread={t} /></FoundCard>)}
         {fs.map((f) => (
-          <FindingCard key={f.id} finding={f} threshold={snapshot.scoreThreshold} focused={f.id === focusedFinding?.id} editNonce={editNonce} context={context} onAction={(a, b) => triage(f.id, a, b)} />
+          <FoundCard key={f.id} id={f.id} marks={marks}>
+            <FindingCard finding={f} threshold={snapshot.scoreThreshold} focused={f.id === focusedFinding?.id} editNonce={editNonce} context={context} onAction={(a, b) => triage(f.id, a, b)} />
+          </FoundCard>
         ))}
         {cs.map((c) => (
-          <PendingComment
-            key={c.id}
-            comment={c}
-            viewer={viewer}
-            context={context}
-            onSave={(body) => saveDraft(snapshot.draft.comments.map((x) => (x.id === c.id ? { ...x, body } : x)))}
-            onDelete={() => saveDraft(snapshot.draft.comments.filter((x) => x.id !== c.id))}
-          />
+          <FoundCard key={c.id} id={c.id} marks={marks}>
+            <PendingComment
+              comment={c}
+              viewer={viewer}
+              context={context}
+              onSave={(body) => saveDraft(snapshot.draft.comments.map((x) => (x.id === c.id ? { ...x, body } : x)))}
+              onDelete={() => saveDraft(snapshot.draft.comments.filter((x) => x.id !== c.id))}
+            />
+          </FoundCard>
         ))}
         {here && composer && (
           <div className="bg-canvas-subtle p-3">
@@ -318,7 +427,7 @@ export function Review({
         )}
       </div>
     );
-  }, [snapshot, viewer, placedThreads, placedFindings, placedComments, composer, focusedFinding?.id, editNonce, context, triage, saveDraft, saveComposer]);
+  }, [snapshot, viewer, placedThreads, placedFindings, placedComments, composer, focusedFinding?.id, editNonce, context, triage, saveDraft, saveComposer, marks]);
 
   const diffContext: DiffContextValue | null = snapshot ? {
     sessionId,
@@ -326,6 +435,8 @@ export function Review({
     selected,
     highlight: true,
     findingsByRow: placedFindings.byRow,
+    findLines: marks?.lines ?? null,
+    findPaths: marks?.paths ?? null,
     renderBelow,
     onRowMouseDown: (row: LineRow, extend: boolean) => {
       dragging.current = true;
@@ -437,6 +548,10 @@ export function Review({
               findingCount={findingCount}
             />
           </div>
+          <div className="relative flex min-w-0 flex-1">
+          {findOpen && (
+            <FindBar focusNonce={findNonce} total={matches.length} current={current} hidden={hiddenMatches} onQuery={onFindQuery} onStep={onFindStep} onClose={closeFind} />
+          )}
           <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 lg:px-6">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <Button size="sm" shortcut="fullDiff" pressed={view.fullDiff} onClick={() => run('fullDiff')}>{view.fullDiff ? 'Full diff' : 'Abridged'}</Button>
@@ -445,6 +560,7 @@ export function Review({
               <Button size="sm" shortcut="revealAll" pressed={view.revealAll} onClick={() => run('revealAll')}>Reveal folds</Button>
               <div className="flex-1" />
               {rangeMode && <Label tone="accent">selecting — move with j/k, then c</Label>}
+              <Button size="sm" tone="invisible" shortcut="find" onClick={openFind}>Find</Button>
               <Button size="sm" tone="invisible" shortcut="help" onClick={() => setHelpOpen(true)}>Shortcuts</Button>
             </div>
             <Overview
@@ -488,6 +604,7 @@ export function Review({
               </section>
             ))}
           </main>
+          </div>
           {askOpen && (
             <AskPanel
               chat={snapshot.chat}
@@ -520,4 +637,9 @@ export function Review({
       )}
     </DiffContext.Provider>
   );
+}
+
+function FoundCard({ id, marks, children }: { id: string; marks: FindMarks | null; children: ReactNode }) {
+  const ring = marks?.currentCard === id ? 'outline-2 -outline-offset-2 outline-find-ring' : marks?.cards.has(id) ? 'outline-1 -outline-offset-1 outline-find' : '';
+  return <div data-find-card={id} className={ring ? `outline ${ring}` : undefined}>{children}</div>;
 }
